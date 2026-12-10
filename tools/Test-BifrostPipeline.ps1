@@ -70,6 +70,10 @@ $pipelineAst = [Management.Automation.Language.Parser]::ParseInput((Read-Project
 Require ($parseErrors.Count -eq 0) 'PipelineInitialize.ps1 must parse.'
 $pipelineCalls = @($pipelineAst.FindAll({ param($node) $node -is [Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() })
 Require ('Initialize-BifrostSharedContainer' -in $pipelineCalls) 'Initialization must select and verify the shared container.'
+$sharedContainer = Read-ProjectFile 'tools/SharedAlpacaContainer.ps1'
+Require ($sharedContainer -match 'Set-BifrostReadyWaitTimeout -ScriptsPath \$ScriptsPath') 'Initialization must bound the Alpaca readiness wait before the container is used.'
+Require ($sharedContainer -match 'BifrostReadyWaitTimeoutMinutes = 10') 'The Test readiness wait must fail after 10 minutes.'
+Require ($sharedContainer -match 'Invoke-BifrostSkipReplayedReadyLog') 'A reused Test container must be able to skip the replayed ready-log line.'
 Require ('Invoke-BifrostSharedPublish' -in $pipelineCalls) 'Publishing must enforce Test production-app republish before the test app.'
 $pipelineVariables = @($pipelineAst.FindAll({ param($node) $node -is [Management.Automation.Language.VariableExpressionAst] }, $true) | ForEach-Object { $_.VariablePath.UserPath })
 # Feature apps strip before Alpaca initialization; Orchestrator chains PreCompileApp instead.

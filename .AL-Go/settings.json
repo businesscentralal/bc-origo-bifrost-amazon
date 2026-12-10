@@ -53,7 +53,8 @@
     ".AL-Go/*.ps1",
     "tools/Get-SharedAlpacaBuildOrder.ps1",
     "tools/SharedAlpacaContainer.ps1",
-    "tools/Test-SharedAlpacaContainer.ps1"
+    "tools/Test-SharedAlpacaContainer.ps1",
+    "tools/fixtures/alpaca-v2.11/Wait-AlpacaContainerReady.psm1"
   ],
   "repoVersion": "28.0",
   "deliverToAppSource": {
