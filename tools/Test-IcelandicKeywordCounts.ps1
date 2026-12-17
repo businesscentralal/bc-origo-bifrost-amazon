@@ -68,6 +68,20 @@ function Get-AppSourceInventory([string]$Folder) {
     return [pscustomobject]@{ AlCount = $alFiles.Count }
 }
 
+function Assert-KeywordCoverage([string]$Folder, [int]$AlCount, [int]$Checked) {
+    if ($AlCount -eq 0 -or $Checked -gt 0) { return }
+    # A registration-only scaffold has no message types or keyword lists yet.
+    # Keep the empty-scan failure for apps that declare message types or implementations.
+    $messageTypes = @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Force -Filter '*.al' -ErrorAction Stop | Where-Object {
+        $source = Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8
+        $source -match '(?s)\bimplements\b[^{}]*"Msg (Interface|Discovery) ori"|\bextends\s+"Message Type ori"'
+    })
+    if ($messageTypes.Count -gt 0) {
+        throw "No KeywordsLbl found under $Folder although message types are declared - the guard checked nothing."
+    }
+    Write-Host 'No message types are declared; keyword translation coverage is not applicable to this scaffold.'
+}
+
 function Invoke-ScaffoldSelfTest {
     $root = Join-Path ([IO.Path]::GetTempPath()) ('scaffold-guard-' + [guid]::NewGuid().ToString('N'))
     $manifest = '{"id":"11111111-1111-1111-1111-111111111111","name":"Fixture","publisher":"Test","version":"1.0.0.0"}'
@@ -83,8 +97,11 @@ function Invoke-ScaffoldSelfTest {
         @{ Name = 'hidden-source'; Files = @{ '.hidden/Nested.al' = 'codeunit 1 Fixture {}' }; Exit = 1; Match = 'missing its source directory' },
         @{ Name = 'populated-valid'; Files = @{ 'src/Valid.al' = "KeywordsLbl: Label 'a, b', Comment = 'is-IS=x, y';" }; Exit = 0; Match = 'Every Icelandic keyword list' },
         @{ Name = 'populated-invalid'; Files = @{ 'src/Bad.al' = "KeywordsLbl: Label 'a, b', Comment = 'is-IS=x';" }; Exit = 1; Match = 'Icelandic keyword list' }
-        ,@{ Name = 'no-keywords'; Files = @{ 'src/NoKeywords.al' = 'codeunit 1 Fixture {}' }; Exit = 1; Match = 'No KeywordsLbl found' }
-        ,@{ Name = 'outside-with-src'; Src = $true; Files = @{ 'other/NoKeywords.al' = 'codeunit 1 Fixture {}' }; Exit = 1; Match = 'No KeywordsLbl found' }
+        ,@{ Name = 'registration-only'; Files = @{ 'src/Registration.al' = 'codeunit 1 "Registration ori" { }' }; Exit = 0; Match = 'No message types are declared' }
+        ,@{ Name = 'no-keywords-enum'; Files = @{ 'src/NoKeywords.al' = 'enumextension 2 "Types ori" extends "Message Type ori" { }' }; Exit = 1; Match = 'No KeywordsLbl found' }
+        ,@{ Name = 'no-keywords-impl'; Files = @{ 'src/NoKeywords.al' = 'codeunit 2 "Impl ori" implements "Msg Interface ori", "Msg Discovery ori" { }' }; Exit = 1; Match = 'No KeywordsLbl found' }
+        ,@{ Name = 'hidden-no-keywords-enum'; Src = $true; Files = @{ 'src/.hidden/Types.al' = 'enumextension 2 "Types ori" extends "Message Type ori" { }' }; Exit = 1; Match = 'No KeywordsLbl found' }
+        ,@{ Name = 'outside-with-src'; Src = $true; Files = @{ 'other/NoKeywords.al' = 'enumextension 2 "Types ori" extends "Message Type ori" { }' }; Exit = 1; Match = 'No KeywordsLbl found' }
         ,@{ Name = 'empty-with-bad-xlf'; Files = @{ 'Translations/T.is-IS.xlf' = '<xliff><file><body><trans-unit id="u1"><source>a, b</source><target>x</target><note>NamedType KeywordsLbl</note></trans-unit></body></file></xliff>' }; Exit = 1; Match = 'Icelandic keyword list' }
         ,@{ Name = 'empty-with-good-xlf'; Files = @{ 'Translations/T.is-IS.xlf' = '<xliff><file><body><trans-unit id="u1"><source>a, b</source><target>x, y</target><note>NamedType KeywordsLbl</note></trans-unit></body></file></xliff>' }; Exit = 0; Match = '1 in the xlf' }
     )
@@ -245,7 +262,7 @@ $xlfPath = if (Test-Path -LiteralPath $translations) {
 }
 $xlfResult = if ($xlfPath) { Find-ShortKeywordTargets $xlfPath.FullName } else { [pscustomobject]@{ Checked = 0; Violations = @() } }
 
-if ($inventory.AlCount -gt 0 -and $sourceResult.Checked -eq 0) { throw "No KeywordsLbl found under $AppFolder - the guard checked nothing." }
+Assert-KeywordCoverage $AppFolder $inventory.AlCount $sourceResult.Checked
 $all = @($sourceResult.Violations) + @($xlfResult.Violations)
 if ($all.Count -gt 0) {
     Write-Host "$($all.Count) Icelandic keyword list(s) have fewer entries than the English one:"
