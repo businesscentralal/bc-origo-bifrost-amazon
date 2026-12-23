@@ -14,10 +14,11 @@ name: Runtime Package
 # uploaded to bc<major>/<app name>/<Publisher>_<App>_runtime.zip. A runtime package is tied to the platform it
 # was exported on, so a bc28 package is not reused on 29 (see the PR that added the matrix for the evidence).
 # For the app's own major the BC version is app.json application major.minor (as below); for a later major it
-# is <major>.0 (29.0). An app whose application is newer than a major (application 29.x and bc28) fails that
-# major's job with a clear message. Bifrost dependencies come from the same major's public path, so Bifrost
+# is <major>.0 (29.0). Setup skips majors below app.json application (application 29.x skips bc28),
+# records the reason in the step summary and creates no package job or container for them.
+# Bifrost dependencies come from the same major's public path, so Bifrost
 # Foundation's bc29 package must be public before an app's bc29 job can pass. The jobs do not wait for each
-# other (fail-fast off): a bc29 failure never blocks the bc28 upload, and the run is red until both pass.
+# other (fail-fast off): a bc29 failure never blocks the bc28 upload; every selected major must pass.
 # Every rule below (artifact pick, Microsoft dependency floor, minor check, older-over-newer guard, timeouts)
 # applies per major and per public path. Input bcArtifactVersion only applies to the major it starts with.
 # Each job removes only its own container (by id): the Alpaca RemoveContainers action removes every container of
@@ -207,14 +208,63 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  Setup:
+    name: Select supported BC majors
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.majors.outputs.matrix }}
+      hasMajors: ${{ steps.majors.outputs.hasMajors }}
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      APP_FOLDER: ${{ inputs.appFolder || 'app' }}
+    steps:
+      - name: Check release metadata inputs
+        shell: bash
+        run: |
+          node <<'NODE'
+          if (!/^\d+\.\d+\.\d+(\.\d+)?$/.test(process.env.RELEASE_TAG)) {
+            throw new Error('Release tag is not a version tag.');
+          }
+          if (!/^[A-Za-z0-9_.-]+$/.test(process.env.APP_FOLDER) || process.env.APP_FOLDER === 'test') {
+            throw new Error('App folder is not a product app folder.');
+          }
+          NODE
+      - name: Checkout release metadata
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          path: release
+      - name: Select supported majors
+        id: majors
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const app = JSON.parse(fs.readFileSync(path.join('release', process.env.APP_FOLDER, 'app.json'), 'utf8'));
+          const application = String(app.application ?? '');
+          const match = /^(\d+)\.(\d+)\./.exec(application);
+          if (!match) throw new Error(`app.json application '${application}' is not a version.`);
+          const appMajor = Number(match[1]);
+          const majors = ['28', '29'].filter(major => {
+            if (Number(major) >= appMajor) return true;
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+              `bc${major} skipped: app.json application ${application} needs BC ${appMajor} or later\n`);
+            return false;
+          });
+          fs.appendFileSync(process.env.GITHUB_OUTPUT,
+            `matrix=${JSON.stringify({bcMajor: majors})}\nhasMajors=${majors.length > 0}\n`);
+          NODE
+
   RuntimePackage:
+    needs: Setup
+    if: needs.Setup.outputs.hasMajors == 'true'
     name: Runtime Package bc${{ matrix.bcMajor }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      matrix:
-        bcMajor: ['28', '29']
+      matrix: ${{ fromJSON(needs.Setup.outputs.matrix) }}
     env:
       TARGET_BC_MAJOR: ${{ matrix.bcMajor }}
       RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
