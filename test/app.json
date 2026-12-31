@@ -76,15 +76,11 @@
     "includeSourceInSymbolFile": false
   },
   "suppressWarnings": [
-    "AA0217",
-    "AA0175",
-    "AA0210",
     "AS0092",
     "AS0051",
     "AS0084",
     "AS0015",
-    "AS0054",
-    "AA0215"
+    "AS0054"
   ],
   "runtime": "17.0"
 }
